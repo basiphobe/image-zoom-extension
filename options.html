@@ -102,6 +102,16 @@
         <h2>Interaction</h2>
         
         <div class="setting-group">
+          <label for="activationMode">Activation</label>
+          <select id="activationMode">
+            <option value="both">Key + right-click</option>
+            <option value="modifier">Hold key + scroll</option>
+            <option value="rightClick">Right-click image</option>
+          </select>
+          <div class="help-text">Right-click opens the fullscreen zoom view without holding a key. Right-click modes suppress the browser menu on images; choose "Hold key + scroll" to keep it.</div>
+        </div>
+
+        <div class="setting-group">
           <label for="activationKey">Activation Key</label>
           <select id="activationKey">
             <option value="Control">Ctrl</option>
@@ -109,7 +119,7 @@
             <option value="Shift">Shift</option>
             <option value="Meta">Meta/Command</option>
           </select>
-          <div class="help-text">Key to hold while scrolling to zoom</div>
+          <div class="help-text">Key to hold while scrolling (only used with key activation)</div>
         </div>
 
         <div class="setting-group checkbox-group">

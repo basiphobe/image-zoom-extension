@@ -26,8 +26,9 @@ const DEFAULT_SETTINGS = {
   marchingAntsStyle: 'dashed',  // Border style: 'dashed', 'dotted', 'solid'
   marchingAntsWidth: 3,  // Border width in pixels (1-10)
   
-  // Activation key
-  activationKey: 'Control'  // Options: 'Control', 'Alt', 'Shift', 'Meta'
+  // Activation
+  activationMode: 'both',  // Options: 'both' (key or right-click), 'modifier' (key only), 'rightClick' (right-click only)
+  activationKey: 'Control'  // Key used with 'modifier': 'Control', 'Alt', 'Shift', 'Meta'
 };
 
 // Export for both content script and options page

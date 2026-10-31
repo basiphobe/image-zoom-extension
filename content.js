@@ -1,69 +1,70 @@
 // Image Zoom Extension - Content Script
-// Allows zooming images with Ctrl + Mouse Wheel
+// Opens an image in a fullscreen overlay that zooms and pans without being
+// clipped by the page's layout. Detection works through overlay elements, so
+// images covered by site UI (for example X/Twitter's media scrim) still zoom.
 
-(function() {
+(function () {
   'use strict';
 
-  // Track zoom state for each image
-  const imageZoomState = new WeakMap();
-  
-  // Track drag state
-  let dragState = {
-    isDragging: false,
-    currentImage: null,
-    startX: 0,
-    startY: 0,
-    initialPanX: 0,
-    initialPanY: 0
-  };
-  
-  // Configuration - will be loaded from storage
+  const OVERLAY_ID = 'image-zoom-overlay';
+  const HTML_OPEN_CLASS = 'image-zoom-overlay-open';
+  const MIN_ZOOMABLE_PX = 40;
+
+  const extension = globalThis.browser || globalThis.chrome || null;
+
+  // Configuration - loaded from storage, defaults until then.
   let CONFIG = { ...DEFAULT_SETTINGS };
-  
-  // Track if double-click zoom mode is active for an image
-  const doubleClickZoomState = new WeakMap();
-  
-  // Load settings from storage
+
+  const overlay = {
+    root: null,
+    image: null,
+    scale: 1,
+    panX: 0,
+    panY: 0,
+    dragging: false,
+    pointerId: null,
+    dragStartX: 0,
+    dragStartY: 0,
+    panStartX: 0,
+    panStartY: 0,
+    blinkTimer: null
+  };
+
+  // ---------- Settings ----------
+
   async function loadSettings() {
     try {
-      const result = await browser.storage.sync.get('settings');
-      if (result.settings) {
-        CONFIG = { ...DEFAULT_SETTINGS, ...result.settings };
-      }
-      updateStyleSheet();
-    } catch (error) {
-      console.error('Error loading settings:', error);
-      // Ensure stylesheet is created even on error
-      updateStyleSheet();
-    }
-  }
-  
-  // Listen for settings changes
-  browser.storage.onChanged.addListener((changes, area) => {
-    if (area === 'sync' && changes.settings) {
-      CONFIG = { ...DEFAULT_SETTINGS, ...changes.settings.newValue };
-      updateStyleSheet();
-      
-      // Update marching ants on currently zoomed images
-      document.querySelectorAll('img.image-zoom-active').forEach(img => {
-        if (CONFIG.enableMarchingAnts) {
-          img.classList.add('image-zoom-mode-active');
-        } else {
-          img.classList.remove('image-zoom-mode-active');
+      if (extension && extension.storage && extension.storage.sync) {
+        const result = await extension.storage.sync.get('settings');
+        if (result && result.settings) {
+          CONFIG = { ...DEFAULT_SETTINGS, ...result.settings };
         }
-      });
+      }
+    } catch (error) {
+      console.error('Image Zoom: could not load settings', error);
     }
-  });
-  
-  // Update dynamic styles based on settings
+    updateStyleSheet();
+    renderOverlay();
+  }
+
+  if (extension && extension.storage && extension.storage.onChanged) {
+    extension.storage.onChanged.addListener((changes, area) => {
+      if (area === 'sync' && changes.settings) {
+        CONFIG = { ...DEFAULT_SETTINGS, ...(changes.settings.newValue || {}) };
+        updateStyleSheet();
+        renderOverlay();
+      }
+    });
+  }
+
   function updateStyleSheet() {
     let styleElement = document.getElementById('image-zoom-dynamic-styles');
     if (!styleElement) {
       styleElement = document.createElement('style');
       styleElement.id = 'image-zoom-dynamic-styles';
-      document.head.appendChild(styleElement);
+      (document.head || document.documentElement).appendChild(styleElement);
     }
-    
+
     const filters = [];
     if (CONFIG.enableDropShadow) {
       filters.push('drop-shadow(0 4px 8px rgba(0, 0, 0, 0.3))');
@@ -74,358 +75,439 @@
     if (CONFIG.enableSaturationBoost) {
       filters.push('saturate(1.05)');
     }
-    
+
     const filterCSS = filters.length > 0 ? filters.join(' ') : 'none';
-    const outlineCSS = CONFIG.enableHoverOutline 
-      ? 'outline: 2px solid rgba(59, 130, 246, 0.5); outline-offset: 2px;'
+    const hoverOutlineCSS = CONFIG.enableHoverOutline
+      ? `#${OVERLAY_ID} .image-zoom-overlay-image:hover {
+           outline: 2px solid rgba(59, 130, 246, 0.5);
+           outline-offset: 2px;
+         }`
       : '';
-    
-    // Marching ants animation
-    const marchingAntsCSS = CONFIG.enableMarchingAnts ? `
-      @keyframes marching-ants {
-        0% {
-          outline-offset: -2px;
-        }
-        100% {
-          outline-offset: -4px;
-        }
-      }
-      
-      @keyframes blink-border {
-        0%, 100% {
-          outline-width: 0px;
-        }
-        50% {
-          outline-width: ${CONFIG.marchingAntsWidth}px;
-        }
-      }
-      
-      img.image-zoom-mode-active {
-        outline: ${CONFIG.marchingAntsWidth}px ${CONFIG.marchingAntsStyle} ${CONFIG.marchingAntsColor} !important;
-        outline-offset: -${CONFIG.marchingAntsWidth}px !important;
-        animation: marching-ants 0.3s linear infinite alternate !important;
-      }
-      
-      img.image-zoom-blink {
-        outline-style: ${CONFIG.marchingAntsStyle} !important;
-        outline-color: ${CONFIG.marchingAntsColor} !important;
-        outline-offset: -${CONFIG.marchingAntsWidth}px !important;
-        animation: blink-border 0.25s ease-in-out 3 !important;
-      }
-    ` : '';
-    
+
     styleElement.textContent = `
-      img.image-zoom-active {
+      #${OVERLAY_ID} .image-zoom-overlay-image {
         transition: transform ${CONFIG.transitionDuration}ms ease-out !important;
         filter: ${filterCSS} !important;
       }
-      img.image-zoom-active:hover {
-        ${outlineCSS}
+
+      #${OVERLAY_ID} .image-zoom-overlay-image.image-zoom-dragging {
+        transition: none !important;
       }
-      ${marchingAntsCSS}
+
+      ${hoverOutlineCSS}
+
+      @keyframes image-zoom-marching-ants {
+        0% { outline-offset: -${CONFIG.marchingAntsWidth}px; }
+        100% { outline-offset: -${Math.max(1, CONFIG.marchingAntsWidth - 2)}px; }
+      }
+
+      @keyframes image-zoom-blink {
+        0%, 100% { outline-width: 0; }
+        50% { outline-width: ${CONFIG.marchingAntsWidth}px; }
+      }
+
+      #${OVERLAY_ID} .image-zoom-overlay-image.image-zoom-mode-active {
+        outline: ${CONFIG.marchingAntsWidth}px ${CONFIG.marchingAntsStyle} ${CONFIG.marchingAntsColor} !important;
+        outline-offset: -${CONFIG.marchingAntsWidth}px !important;
+        animation: image-zoom-marching-ants 0.3s linear infinite alternate !important;
+      }
+
+      #${OVERLAY_ID} .image-zoom-overlay-image.image-zoom-blink {
+        outline-style: ${CONFIG.marchingAntsStyle} !important;
+        outline-color: ${CONFIG.marchingAntsColor} !important;
+        outline-offset: -${CONFIG.marchingAntsWidth}px !important;
+        animation: image-zoom-blink 0.25s ease-in-out 3 !important;
+      }
     `;
   }
 
-  // Initialize zoom state for an image
-  function initImageZoom(img) {
-    if (!imageZoomState.has(img)) {
-      imageZoomState.set(img, {
-        scale: 1.0,
-        panX: 0,
-        panY: 0,
-        originalTransform: img.style.transform || '',
-        isZooming: false
-      });
+  // ---------- Activation ----------
+
+  function isWheelActivationEnabled() {
+    return CONFIG.activationMode !== 'rightClick';
+  }
+
+  function isRightClickActivationEnabled() {
+    return CONFIG.activationMode !== 'modifier';
+  }
+
+  function isActivationKeyPressed(event) {
+    switch (CONFIG.activationKey) {
+      case 'Alt': return event.altKey;
+      case 'Shift': return event.shiftKey;
+      case 'Meta': return event.metaKey;
+      case 'Control':
+      default: return event.ctrlKey;
     }
   }
 
-  // Apply zoom to image
-  function applyZoom(img, scale, panX, panY) {
-    const state = imageZoomState.get(img);
-    if (!state) return;
+  function isZoomableImage(image) {
+    if (!(image instanceof HTMLImageElement)) return false;
+    if (overlay.root && overlay.root.contains(image)) return false;
+    if (!(image.currentSrc || image.src)) return false;
 
-    state.scale = scale;
-    
-    // Update pan values if provided
-    if (panX !== undefined) state.panX = panX;
-    if (panY !== undefined) state.panY = panY;
-    
-    // Add class for styling
-    if (scale !== 1.0) {
-      img.classList.add('image-zoom-active');
-      
-      // Add marching ants if enabled
-      if (CONFIG.enableMarchingAnts) {
-        img.classList.add('image-zoom-mode-active');
+    const rect = image.getBoundingClientRect();
+    if (rect.width < MIN_ZOOMABLE_PX || rect.height < MIN_ZOOMABLE_PX) return false;
+    if (rect.bottom <= 0 || rect.right <= 0) return false;
+    if (rect.top >= window.innerHeight || rect.left >= window.innerWidth) return false;
+
+    return true;
+  }
+
+  // Finds the image under the pointer even when another element (a link,
+  // scrim, gradient, or badge) is painted on top of it.
+  function findImageAtPoint(x, y) {
+    const stack = document.elementsFromPoint(x, y);
+
+    for (const element of stack) {
+      if (element instanceof HTMLImageElement && isZoomableImage(element)) {
+        return element;
       }
-      
-      state.isZooming = true;
-      
-      // Apply transform for zoomed state
-      const baseTransform = state.originalTransform;
-      const scaleTransform = `scale(${state.scale})`;
-      const translateTransform = `translate(${state.panX}px, ${state.panY}px)`;
-      
-      if (baseTransform && !baseTransform.includes('scale') && !baseTransform.includes('translate')) {
-        img.style.transform = `${baseTransform} ${translateTransform} ${scaleTransform}`;
-      } else {
-        img.style.transform = `${translateTransform} ${scaleTransform}`;
-      }
-      
-      // Adjust image rendering based on zoom level
-      // For photos at moderate zoom: use smooth/high-quality
-      // For high zoom on pixel art or screenshots: use crisp-edges
-      if (scale > 2.5) {
-        // Higher zoom - try to preserve pixels
-        img.style.imageRendering = 'auto';
-      } else {
-        // Moderate zoom - smooth scaling works better
-        img.style.imageRendering = 'high-quality';
-      }
-    } else {
-      // Check if we're returning to original scale from a zoomed state BEFORE removing classes
-      const wasZoomed = img.classList.contains('image-zoom-mode-active');
-      
-      img.classList.remove('image-zoom-active');
-      img.classList.remove('image-zoom-mode-active');
-      state.isZooming = false;
-      
-      // If marching ants was enabled and image was zoomed, blink to indicate return to original
-      if (CONFIG.enableMarchingAnts && CONFIG.enableBlinkAtOriginal && wasZoomed) {
-        img.classList.add('image-zoom-blink');
-        setTimeout(() => {
-          img.classList.remove('image-zoom-blink');
-        }, 900); // 3 blinks at 300ms each
-      }
-      
-      // Reset pan when zoom is reset
-      state.panX = 0;
-      state.panY = 0;
-      // Restore original transform and rendering
-      img.style.transform = state.originalTransform;
-      img.style.imageRendering = '';
     }
-  }
 
-  // Handle wheel event on images
-  function handleWheel(e) {
-    const target = e.target;
-    
-    // Check if target is an image
-    if (target.tagName !== 'IMG') return;
-    
-    // Check if double-click zoom mode is active for this image
-    const doubleClickMode = doubleClickZoomState.get(target);
-    const isDoubleClickZoomActive = CONFIG.enableDoubleClickZoom && doubleClickMode && doubleClickMode.active;
-    
-    // Check if the configured activation key is held
-    const activationKeyPressed = 
-      (CONFIG.activationKey === 'Control' && e.ctrlKey) ||
-      (CONFIG.activationKey === 'Alt' && e.altKey) ||
-      (CONFIG.activationKey === 'Shift' && e.shiftKey) ||
-      (CONFIG.activationKey === 'Meta' && e.metaKey);
-    
-    // Only proceed if activation key is held OR double-click zoom mode is active
-    if (!activationKeyPressed && !isDoubleClickZoomActive) return;
+    // Some sites give the <img> pointer-events: none, so it never appears in
+    // elementsFromPoint. Inspect the nearest containers instead.
+    let best = null;
+    let bestArea = 0;
 
-    // Prevent default zoom behavior
-    e.preventDefault();
-    e.stopPropagation();
+    for (const element of stack.slice(0, 8)) {
+      if (!(element instanceof Element)) continue;
+      if (element === document.documentElement || element === document.body) break;
 
-    // Initialize zoom state if needed
-    initImageZoom(target);
-    const state = imageZoomState.get(target);
+      const images = element.querySelectorAll('img');
+      for (const image of images) {
+        if (!isZoomableImage(image)) continue;
 
-    // Calculate new scale
-    const delta = e.deltaY > 0 ? -CONFIG.zoomStep : CONFIG.zoomStep;
-    let newScale = state.scale + delta;
+        const rect = image.getBoundingClientRect();
+        if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) continue;
 
-    // Clamp to min/max
-    newScale = Math.max(CONFIG.minScale, Math.min(CONFIG.maxScale, newScale));
-
-    // Calculate zoom point relative to image
-    const rect = target.getBoundingClientRect();
-    const mouseX = e.clientX - rect.left;
-    const mouseY = e.clientY - rect.top;
-    
-    // Calculate the point in the image coordinates (accounting for current transform)
-    const imgCenterX = rect.width / 2;
-    const imgCenterY = rect.height / 2;
-    
-    // Distance from center to mouse
-    const offsetX = mouseX - imgCenterX;
-    const offsetY = mouseY - imgCenterY;
-    
-    // Adjust pan to keep the mouse position fixed during zoom
-    // Calculate how much the image point moves due to scale change
-    const scaleFactor = newScale / state.scale;
-    const newPanX = state.panX - offsetX * (scaleFactor - 1);
-    const newPanY = state.panY - offsetY * (scaleFactor - 1);
-
-    // Apply the zoom with adjusted pan
-    applyZoom(target, newScale, newPanX, newPanY);
-  }
-
-  // Reset zoom when Ctrl is released while hovering
-  function handleKeyUp(e) {
-    if (e.key === 'Control') {
-      // Optional: Reset zoom when Ctrl is released
-      // Uncomment below to enable auto-reset behavior
-      /*
-      document.querySelectorAll('img.image-zoom-active').forEach(img => {
-        const state = imageZoomState.get(img);
-        if (state) {
-          applyZoom(img, 1.0);
+        const area = rect.width * rect.height;
+        if (area > bestArea) {
+          best = image;
+          bestArea = area;
         }
-      });
-      */
+      }
+
+      if (best) break;
+    }
+
+    return best;
+  }
+
+  function findImageFromEvent(event) {
+    if (typeof event.composedPath === 'function') {
+      for (const node of event.composedPath()) {
+        if (node instanceof HTMLImageElement && isZoomableImage(node)) {
+          return node;
+        }
+      }
+    }
+
+    if (Number.isFinite(event.clientX) && Number.isFinite(event.clientY)) {
+      return findImageAtPoint(event.clientX, event.clientY);
+    }
+
+    return null;
+  }
+
+  // ---------- Overlay ----------
+
+  function openOverlay(sourceImage, options = {}) {
+    if (!(sourceImage instanceof HTMLImageElement)) return;
+
+    const src = sourceImage.currentSrc || sourceImage.src;
+    if (!src) return;
+
+    if (overlay.root) closeOverlay();
+
+    const root = document.createElement('div');
+    root.id = OVERLAY_ID;
+    root.className = 'image-zoom-overlay';
+    root.setAttribute('role', 'dialog');
+    root.setAttribute('aria-modal', 'true');
+    root.setAttribute('aria-label', 'Image zoom');
+    root.tabIndex = -1;
+
+    const image = document.createElement('img');
+    image.className = 'image-zoom-overlay-image';
+    image.src = src;
+    image.alt = sourceImage.alt || '';
+    image.draggable = false;
+    image.decoding = 'async';
+    if (sourceImage.naturalWidth > 0) image.width = sourceImage.naturalWidth;
+    if (sourceImage.naturalHeight > 0) image.height = sourceImage.naturalHeight;
+
+    const hint = document.createElement('div');
+    hint.className = 'image-zoom-overlay-hint';
+    hint.textContent = 'Scroll to zoom · Drag to pan · Esc or right-click to close';
+
+    const closeButton = document.createElement('button');
+    closeButton.type = 'button';
+    closeButton.className = 'image-zoom-overlay-close';
+    closeButton.setAttribute('aria-label', 'Close image zoom');
+    closeButton.textContent = '\u00d7';
+    closeButton.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      closeOverlay();
+    });
+
+    overlay.root = root;
+    overlay.image = image;
+    overlay.scale = 1;
+    overlay.panX = 0;
+    overlay.panY = 0;
+
+    root.addEventListener('wheel', handleOverlayWheel, { passive: false });
+    root.addEventListener('pointerdown', handleOverlayPointerDown);
+    root.addEventListener('pointermove', handleOverlayPointerMove);
+    root.addEventListener('pointerup', handleOverlayPointerUp);
+    root.addEventListener('pointercancel', handleOverlayPointerUp);
+    root.addEventListener('dblclick', handleOverlayDoubleClick);
+    root.addEventListener('contextmenu', handleOverlayContextMenu);
+
+    root.append(image, hint, closeButton);
+    document.documentElement.appendChild(root);
+    document.documentElement.classList.add(HTML_OPEN_CLASS);
+
+    renderOverlay();
+    root.focus({ preventScroll: true });
+
+    if (options.zoomDelta) {
+      // The overlay image is centered, so the first zoom is centered too.
+      adjustOverlayZoom(options.zoomDelta, null, null);
     }
   }
 
-  // Handle mouse leave - optional reset
-  function handleMouseLeave(e) {
-    if (e.target.tagName === 'IMG') {
-      const state = imageZoomState.get(e.target);
-      if (state && state.isZooming && !e.ctrlKey) {
-        // Optional: Reset when mouse leaves
-        // applyZoom(e.target, 1.0);
-      }
+  function closeOverlay() {
+    if (!overlay.root) return;
+
+    endDrag();
+
+    if (overlay.blinkTimer) {
+      clearTimeout(overlay.blinkTimer);
+      overlay.blinkTimer = null;
+    }
+
+    overlay.root.remove();
+    document.documentElement.classList.remove(HTML_OPEN_CLASS);
+
+    overlay.root = null;
+    overlay.image = null;
+    overlay.scale = 1;
+    overlay.panX = 0;
+    overlay.panY = 0;
+  }
+
+  function adjustOverlayZoom(delta, clientX, clientY) {
+    if (!overlay.image) return;
+
+    const newScale = Math.max(CONFIG.minScale, Math.min(CONFIG.maxScale, overlay.scale + delta));
+    if (Math.abs(newScale - overlay.scale) < 0.0001) return;
+
+    const rect = overlay.image.getBoundingClientRect();
+    const pivotX = Number.isFinite(clientX) ? clientX : window.innerWidth / 2;
+    const pivotY = Number.isFinite(clientY) ? clientY : window.innerHeight / 2;
+
+    if (rect.width > 0 && rect.height > 0) {
+      const centerX = rect.left + rect.width / 2;
+      const centerY = rect.top + rect.height / 2;
+      const factor = newScale / overlay.scale;
+
+      overlay.panX -= (pivotX - centerX) * (factor - 1);
+      overlay.panY -= (pivotY - centerY) * (factor - 1);
+    }
+
+    overlay.scale = newScale;
+    renderOverlay();
+  }
+
+  function resetOverlayZoom() {
+    if (!overlay.image) return;
+
+    const wasZoomed =
+      Math.abs(overlay.scale - 1) > 0.0001 || overlay.panX !== 0 || overlay.panY !== 0;
+
+    overlay.scale = 1;
+    overlay.panX = 0;
+    overlay.panY = 0;
+    renderOverlay();
+
+    if (wasZoomed && CONFIG.enableMarchingAnts && CONFIG.enableBlinkAtOriginal) {
+      clearTimeout(overlay.blinkTimer);
+      overlay.image.classList.add('image-zoom-blink');
+      overlay.blinkTimer = setTimeout(() => {
+        overlay.blinkTimer = null;
+        if (overlay.image) overlay.image.classList.remove('image-zoom-blink');
+      }, 900);
     }
   }
 
-  // Double-click to reset zoom OR activate zoom mode
-  function handleDoubleClick(e) {
-    if (e.target.tagName !== 'IMG') return;
-    
-    const state = imageZoomState.get(e.target);
-    
-    // If double-click to zoom is enabled and image is not currently zoomed
-    if (CONFIG.enableDoubleClickZoom && (!state || state.scale === 1.0)) {
-      e.preventDefault();
-      initImageZoom(e.target);
-      const zoomState = doubleClickZoomState.get(e.target) || { active: false };
-      zoomState.active = true;
-      doubleClickZoomState.set(e.target, zoomState);
-      
-      // Add marching ants immediately to show zoom mode is active
-      if (CONFIG.enableMarchingAnts) {
-        e.target.classList.add('image-zoom-mode-active');
-      }
-      
+  function renderOverlay() {
+    if (!overlay.image) return;
+
+    const isZoomed =
+      Math.abs(overlay.scale - 1) > 0.0001 || overlay.panX !== 0 || overlay.panY !== 0;
+
+    overlay.image.style.transform =
+      `translate(${overlay.panX}px, ${overlay.panY}px) scale(${overlay.scale})`;
+    overlay.image.classList.toggle(
+      'image-zoom-mode-active',
+      isZoomed && CONFIG.enableMarchingAnts
+    );
+    overlay.image.style.cursor = overlay.scale > 1 ? 'grab' : 'zoom-in';
+  }
+
+  // ---------- Overlay interaction ----------
+
+  function handleOverlayWheel(event) {
+    event.preventDefault();
+    event.stopPropagation();
+
+    const delta = event.deltaY > 0 ? -CONFIG.zoomStep : CONFIG.zoomStep;
+    adjustOverlayZoom(delta, event.clientX, event.clientY);
+  }
+
+  function handleOverlayPointerDown(event) {
+    if (event.button !== 0) return;
+
+    // Pressing the backdrop (not the image) closes the view.
+    if (event.target === overlay.root) {
+      closeOverlay();
       return;
     }
-    
-    // Reset if image is currently zoomed (and reset is enabled)
-    if (CONFIG.enableDoubleClickReset && state && state.scale !== 1.0) {
-      e.preventDefault();
-      applyZoom(e.target, 1.0);
-      
-      // Deactivate double-click zoom mode if it was active
-      if (CONFIG.enableDoubleClickZoom) {
-        doubleClickZoomState.set(e.target, { active: false });
-        e.target.classList.remove('image-zoom-mode-active');
+
+    if (event.target !== overlay.image) return;
+    if (!CONFIG.enablePanDrag || overlay.scale <= 1) return;
+
+    // Do not preventDefault here: it would suppress the compatibility
+    // mousedown/click/dblclick events used for double-click reset.
+    overlay.dragging = true;
+    overlay.pointerId = event.pointerId;
+    overlay.dragStartX = event.clientX;
+    overlay.dragStartY = event.clientY;
+    overlay.panStartX = overlay.panX;
+    overlay.panStartY = overlay.panY;
+    overlay.image.classList.add('image-zoom-dragging');
+
+    try {
+      overlay.image.setPointerCapture(event.pointerId);
+    } catch (error) {
+      // Pointer capture is a convenience; dragging still works without it.
+    }
+  }
+
+  function handleOverlayPointerMove(event) {
+    if (!overlay.dragging || event.pointerId !== overlay.pointerId) return;
+
+    event.preventDefault();
+
+    overlay.panX = overlay.panStartX + (event.clientX - overlay.dragStartX);
+    overlay.panY = overlay.panStartY + (event.clientY - overlay.dragStartY);
+    renderOverlay();
+  }
+
+  function handleOverlayPointerUp(event) {
+    if (!overlay.dragging) return;
+    if (overlay.pointerId !== null && event.pointerId !== overlay.pointerId) return;
+    endDrag();
+  }
+
+  function endDrag() {
+    if (!overlay.dragging) return;
+
+    overlay.dragging = false;
+
+    if (overlay.image) {
+      overlay.image.classList.remove('image-zoom-dragging');
+    }
+
+    if (overlay.image && overlay.pointerId !== null) {
+      try {
+        if (overlay.image.hasPointerCapture(overlay.pointerId)) {
+          overlay.image.releasePointerCapture(overlay.pointerId);
+        }
+      } catch (error) {
+        // Ignore a capture that was already released.
       }
     }
+
+    overlay.pointerId = null;
   }
 
-  // Handle mouse down to start dragging
-  function handleMouseDown(e) {
-    // Check if pan/drag is enabled
-    if (!CONFIG.enablePanDrag) return;
-    
-    const target = e.target;
-    
-    // Only allow dragging on zoomed images
-    if (target.tagName !== 'IMG') return;
-    
-    const state = imageZoomState.get(target);
-    if (!state || state.scale <= 1.0) return;
-    
-    e.preventDefault();
-    
-    dragState.isDragging = true;
-    dragState.currentImage = target;
-    dragState.startX = e.clientX;
-    dragState.startY = e.clientY;
-    dragState.initialPanX = state.panX;
-    dragState.initialPanY = state.panY;
-    
-    // Change cursor and disable transition during drag
-    target.style.cursor = 'grabbing';
-    target.style.transition = 'none';
+  function handleOverlayDoubleClick(event) {
+    if (event.target !== overlay.image || !CONFIG.enableDoubleClickReset) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    resetOverlayZoom();
   }
 
-  // Handle mouse move for dragging
-  function handleMouseMove(e) {
-    if (!dragState.isDragging || !dragState.currentImage) return;
-    
-    e.preventDefault();
-    
-    const deltaX = e.clientX - dragState.startX;
-    const deltaY = e.clientY - dragState.startY;
-    
-    const newPanX = dragState.initialPanX + deltaX;
-    const newPanY = dragState.initialPanY + deltaY;
-    
-    const state = imageZoomState.get(dragState.currentImage);
-    if (state) {
-      applyZoom(dragState.currentImage, state.scale, newPanX, newPanY);
+  function handleOverlayContextMenu(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    closeOverlay();
+  }
+
+  // ---------- Page interaction ----------
+
+  function handlePageWheel(event) {
+    if (overlay.root || !isWheelActivationEnabled()) return;
+    if (!isActivationKeyPressed(event)) return;
+
+    const image = findImageFromEvent(event);
+    if (!image) return;
+
+    // Suppress the browser's page zoom and the site's own scroll handler.
+    event.preventDefault();
+    event.stopPropagation();
+
+    const zoomDelta = event.deltaY > 0 ? -CONFIG.zoomStep : CONFIG.zoomStep;
+    openOverlay(image, { zoomDelta });
+  }
+
+  function handlePageContextMenu(event) {
+    if (overlay.root || !isRightClickActivationEnabled()) return;
+
+    const image = findImageFromEvent(event);
+    if (!image) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    openOverlay(image);
+  }
+
+  function handlePageDoubleClick(event) {
+    if (overlay.root || !CONFIG.enableDoubleClickZoom) return;
+
+    const image = findImageFromEvent(event);
+    if (!image) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    openOverlay(image);
+  }
+
+  function handleKeyDown(event) {
+    if (!overlay.root) return;
+
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeOverlay();
     }
   }
 
-  // Handle mouse up to stop dragging
-  function handleMouseUp(e) {
-    if (dragState.isDragging && dragState.currentImage) {
-      // Restore cursor and transition
-      dragState.currentImage.style.cursor = 'grab';
-      dragState.currentImage.style.transition = '';
-    }
-    
-    dragState.isDragging = false;
-    dragState.currentImage = null;
-  }
+  // ---------- Bootstrap ----------
 
-  // Handle context menu to stop dragging
-  function handleContextMenu(e) {
-    if (dragState.isDragging && dragState.currentImage) {
-      // Restore cursor and transition
-      dragState.currentImage.style.cursor = 'grab';
-      dragState.currentImage.style.transition = '';
-      
-      dragState.isDragging = false;
-      dragState.currentImage = null;
-    }
-  }
+  // Capture phase so site handlers (including single-page apps such as X)
+  // cannot consume the event before the extension sees it.
+  document.addEventListener('wheel', handlePageWheel, { passive: false, capture: true });
+  document.addEventListener('contextmenu', handlePageContextMenu, { capture: true });
+  document.addEventListener('dblclick', handlePageDoubleClick, { capture: true });
+  document.addEventListener('keydown', handleKeyDown, { capture: true });
 
-  // Handle mouse leave from document to stop dragging
-  function handleDocumentMouseLeave(e) {
-    if (dragState.isDragging && dragState.currentImage) {
-      // Restore cursor and transition
-      dragState.currentImage.style.cursor = 'grab';
-      dragState.currentImage.style.transition = '';
-      
-      dragState.isDragging = false;
-      dragState.currentImage = null;
-    }
-  }
-
-  // Set up event listeners
-  document.addEventListener('wheel', handleWheel, { passive: false });
-  document.addEventListener('keyup', handleKeyUp);
-  document.addEventListener('dblclick', handleDoubleClick);
-  document.addEventListener('mousedown', handleMouseDown);
-  document.addEventListener('mousemove', handleMouseMove);
-  document.addEventListener('mouseup', handleMouseUp);
-  document.addEventListener('contextmenu', handleContextMenu);
-  document.addEventListener('mouseleave', handleDocumentMouseLeave);
-  
-  // Optional: uncomment to enable mouse leave reset
-  // document.addEventListener('mouseleave', handleMouseLeave, true);
-
-  // Initialize stylesheet with defaults immediately
   updateStyleSheet();
-
-  // Load settings on initialization
   loadSettings();
 
   console.log('Image Zoom extension loaded');

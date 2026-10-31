@@ -2,6 +2,9 @@
 (function() {
   'use strict';
 
+  // Firefox exposes browser.storage; Chromium exposes chrome.storage.
+  const extension = globalThis.browser || globalThis.chrome;
+
   // Get all form elements
   const form = document.getElementById('settings-form');
   const resetBtn = document.getElementById('reset-btn');
@@ -31,6 +34,7 @@
 
   // Select inputs
   const selectInputs = {
+    activationMode: document.getElementById('activationMode'),
     activationKey: document.getElementById('activationKey'),
     marchingAntsStyle: document.getElementById('marchingAntsStyle')
   };
@@ -71,7 +75,7 @@
   // Load settings from storage
   async function loadSettings() {
     try {
-      const result = await browser.storage.sync.get('settings');
+      const result = await extension.storage.sync.get('settings');
       const settings = { ...DEFAULT_SETTINGS, ...result.settings };
 
       // Update range inputs
@@ -129,7 +133,7 @@
         settings[key] = inputs.picker.value;
       }
 
-      await browser.storage.sync.set({ settings });
+      await extension.storage.sync.set({ settings });
       showStatus('Settings saved successfully!', true);
     } catch (error) {
       console.error('Error saving settings:', error);
@@ -146,7 +150,7 @@
     }
 
     try {
-      await browser.storage.sync.set({ settings: DEFAULT_SETTINGS });
+      await extension.storage.sync.set({ settings: DEFAULT_SETTINGS });
       await loadSettings();
       showStatus('Settings reset to defaults', true);
     } catch (error) {

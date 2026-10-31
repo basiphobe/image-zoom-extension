@@ -1,46 +1,105 @@
 /* Image Zoom Extension Styles */
 
-img.image-zoom-active {
-  /* Smooth transition for zoom effect */
-  transition: transform 0.1s ease-out;
-  
-  /* Bring zoomed image to front */
-  position: relative;
-  z-index: 9999;
-  
-  /* Improve image quality when scaled up */
-  /* Use high-quality scaling algorithm - smoother for photos */
+/* While the overlay is open, the page behind it must not scroll. */
+html.image-zoom-overlay-open,
+html.image-zoom-overlay-open body {
+  overflow: hidden !important;
+}
+
+#image-zoom-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+  background: rgba(8, 8, 10, 0.92);
+  overscroll-behavior: contain;
+  cursor: zoom-in;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: #fff;
+}
+
+#image-zoom-overlay * {
+  box-sizing: border-box;
+}
+
+#image-zoom-overlay .image-zoom-overlay-image {
+  display: block;
+  width: auto !important;
+  height: auto !important;
+  max-width: 92vw !important;
+  max-height: 92vh !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  object-fit: contain;
+  transform-origin: center center;
+  will-change: transform;
+
+  /* Zoom quality and hardware acceleration */
   image-rendering: -webkit-optimize-contrast;
   image-rendering: high-quality;
-  
-  /* Enhanced sharpening and contrast for better perceived quality */
-  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.3)) 
-          contrast(1.05) 
-          saturate(1.05);
-  
-  /* Force hardware acceleration for smoother rendering */
-  will-change: transform;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   -webkit-font-smoothing: subpixel-antialiased;
-  
-  /* Use bicubic interpolation when available */
-  -ms-interpolation-mode: bicubic;
-  
-  /* Prevent text selection while zooming */
-  user-select: none;
-  -webkit-user-select: none;
-  -moz-user-select: none;
-  
-  /* Ensure image doesn't clip */
-  transform-origin: center center;
-  
-  /* Cursor indicator - grab when zoomed */
-  cursor: grab;
+
+  /* Never select or natively drag the viewed image. */
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  -webkit-user-drag: none;
+  cursor: zoom-in;
 }
 
-/* Optional: Add a subtle outline to indicate active zoom */
-img.image-zoom-active:hover {
-  outline: 2px solid rgba(59, 130, 246, 0.5);
-  outline-offset: 2px;
+#image-zoom-overlay .image-zoom-overlay-close {
+  position: absolute;
+  top: 16px;
+  right: 20px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin: 0;
+  padding: 0 0 2px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 26px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+#image-zoom-overlay .image-zoom-overlay-close:hover,
+#image-zoom-overlay .image-zoom-overlay-close:focus-visible {
+  background: rgba(255, 255, 255, 0.18);
+  outline: none;
+}
+
+#image-zoom-overlay .image-zoom-overlay-hint {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  z-index: 1;
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.45);
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+@media (max-width: 600px) {
+  #image-zoom-overlay .image-zoom-overlay-hint {
+    display: none;
+  }
 }
