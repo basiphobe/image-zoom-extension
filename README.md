@@ -1,12 +1,12 @@
 # Image Zoom Browser Extension
 
-A simple, modern browser extension that opens any image in a fullscreen, pan-and-zoom view. Hold Ctrl and scroll, or right-click an image.
+A simple, modern browser extension that opens any image in a fullscreen, pan-and-zoom view. Hold Ctrl and scroll over an image.
 
 ## Features
 
 - 🔍 Zoom any image on any webpage
 - 🖥️ Fullscreen zoom view that is not clipped by the page's original image frame
-- ⌨️ Configurable controls: hold **Ctrl/Alt/Shift/Meta** + **Mouse Wheel**, or **right-click** an image
+- ⌨️ Configurable controls: hold **Ctrl/Alt/Shift/Meta** + **Mouse Wheel**, **left-click** an image, or **right-click** an image
 - 🎯 Intelligent zoom centered on mouse cursor position
 - 🖱️ Click and drag to pan around zoomed images
 - 🎯 Smooth zoom transitions with adjustable speed
@@ -53,15 +53,16 @@ A simple, modern browser extension that opens any image in a fullscreen, pan-and
 1. Navigate to any webpage with images
 2. Hover your mouse over an image
 3. Open the zoom view in one of these ways:
-   - **Right-click** the image (enabled by default), or
-   - Hold **Ctrl** (or your configured activation key) and scroll, or
-   - Enable **Double-Click to Start Zooming** and double-click the image
+   - Hold **Ctrl** (or your configured activation key) and scroll (default), or
+   - Enable **Double-Click to Start Zooming** and double-click the image, or
+   - Switch **Activation** to **Left-click image** or a right-click mode in settings
 4. The image opens in a fullscreen view, outside its original frame
 5. Scroll to zoom:
    - **Scroll up** = Zoom in (centered on cursor position)
    - **Scroll down** = Zoom out (centered on cursor position)
 6. Once zoomed in, **click and drag** the image to pan around
-7. **Double-click** the image to reset it, and press **Esc**, right-click, or click the backdrop to close the view
+7. **Double-click** the image to reset it, and press **Esc**, click the **×** button, or click the backdrop to close the view
+8. Right-click the zoomed image to open the browser menu and save or copy it
 
 ## Configuration
 
@@ -82,7 +83,7 @@ The extension now has a **Settings Page** accessible through your browser's exte
 - **Hover Outline**: Show blue outline when hovering over zoomed images
 
 ### Interaction
-- **Activation**: Choose **Key + right-click** (default), **Hold key + scroll**, or **Right-click image**. Right-click modes suppress the browser menu on images; choose **Hold key + scroll** to keep it.
+- **Activation**: Choose **Hold key + scroll** (default), **Left-click image**, **Key + scroll or right-click image**, or **Right-click image**. The two right-click modes replace the browser menu on images with the zoom view; **Hold key + scroll** and **Left-click image** leave the menu available so images can be saved. Inside the zoom view, right-click always opens the browser menu.
 - **Activation Key**: Choose which key to hold while scrolling (Ctrl, Alt, Shift, or Meta/Command); used with key activation
 - **Pan/Drag**: Enable/disable click and drag to pan around zoomed images
 - **Double-Click to Reset**: Enable/disable double-click to reset zoom
@@ -181,16 +182,17 @@ Free and open source. Use, modify, and distribute as needed.
 - Open the extension settings and change the **Activation Key** to Alt, Shift, or Meta
 
 **Issue:** Want to use the right mouse button instead of a key
-- Right-click is enabled by default; right-click an image to open it, then scroll to zoom
-- To use right-click only, set **Activation** to **Right-click image**
-- Right-click again, press Esc, or click the backdrop to close
+- Set **Activation** to **Right-click image**; right-click an image to open it, then scroll to zoom
+- To use right-click alongside key + scroll, choose **Key + scroll or right-click image**
+- These modes replace the browser context menu on images; press Esc, click the ×, or click the backdrop to close
 
 **Issue:** Right-click shows the browser context menu instead of opening the zoom view
-- Make sure the extension was reloaded after updating; right-click is enabled by default in v1.2.1
-- Check that **Activation** is **Key + right-click** or **Right-click image**, not **Hold key + scroll**
+- That is expected in the default **Hold key + scroll** mode, so images can still be saved from the page
+- Choose **Key + scroll or right-click image** or **Right-click image** to make right-click open the zoom view
 
-**Issue:** Right-click opens the zoom view but you want the browser menu
-- Set **Activation** to **Hold key + scroll**; Ctrl+scroll still opens the zoom view and right-click keeps its normal menu
+**Issue:** Can I save the image while the zoom view is open?
+- Yes. Right-click the zoomed image to open the browser context menu and choose **Save image as…** or **Copy image**
+- The previous behavior that closed the view and swallowed the menu on right-click has been fixed
 
 **Issue:** Don't want to hold a key while zooming
 - Enable **Double-Click to Start Zooming** in settings - double-click an image to open the zoom view, then just scroll
@@ -209,6 +211,12 @@ Free and open source. Use, modify, and distribute as needed.
 Contributions are welcome! Feel free to submit issues or pull requests.
 
 ## Changelog
+
+### v1.3.0 (2026-12-28)
+- **FIXED:** Right-click inside the zoom view now opens the browser context menu instead of closing the view and swallowing the menu, so zoomed images can be saved
+- **CHANGED:** Default activation is now **Hold key + scroll**; right-clicking images keeps the browser menu. Previously saved settings using the old **Key + right-click** default are migrated to **Hold key + scroll**; choosing a right-click mode explicitly keeps it enabled
+- **NEW:** **Left-click image** activation mode (opt-in; blocks link clicks on images)
+- **CHANGED:** Closing the zoom view by clicking the backdrop happens on click, so it no longer reopens the view in left-click mode
 
 ### v1.2.1 (2026-10-31)
 - **FIXED:** Right-click now opens the zoom view by default, alongside Ctrl+scroll

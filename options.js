@@ -76,7 +76,11 @@
   async function loadSettings() {
     try {
       const result = await extension.storage.sync.get('settings');
-      const settings = { ...DEFAULT_SETTINGS, ...result.settings };
+      const { settings: stored, changed } = migrateSettings(result.settings);
+      const settings = { ...DEFAULT_SETTINGS, ...stored };
+      if (changed) {
+        await extension.storage.sync.set({ settings });
+      }
 
       // Update range inputs
       for (const [key, config] of Object.entries(rangeInputs)) {
@@ -132,6 +136,8 @@
       for (const [key, inputs] of Object.entries(colorInputs)) {
         settings[key] = inputs.picker.value;
       }
+
+      settings.settingsVersion = SETTINGS_VERSION;
 
       await extension.storage.sync.set({ settings });
       showStatus('Settings saved successfully!', true);

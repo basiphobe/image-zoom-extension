@@ -37,7 +37,11 @@
       if (extension && extension.storage && extension.storage.sync) {
         const result = await extension.storage.sync.get('settings');
         if (result && result.settings) {
-          CONFIG = { ...DEFAULT_SETTINGS, ...result.settings };
+          const { settings, changed } = migrateSettings(result.settings);
+          CONFIG = { ...DEFAULT_SETTINGS, ...settings };
+          if (changed) {
+            await extension.storage.sync.set({ settings });
+          }
         }
       }
     } catch (error) {
@@ -50,7 +54,8 @@
   if (extension && extension.storage && extension.storage.onChanged) {
     extension.storage.onChanged.addListener((changes, area) => {
       if (area === 'sync' && changes.settings) {
-        CONFIG = { ...DEFAULT_SETTINGS, ...(changes.settings.newValue || {}) };
+        const { settings } = migrateSettings(changes.settings.newValue || {});
+        CONFIG = { ...DEFAULT_SETTINGS, ...settings };
         updateStyleSheet();
         renderOverlay();
       }
@@ -124,11 +129,15 @@
   // ---------- Activation ----------
 
   function isWheelActivationEnabled() {
-    return CONFIG.activationMode !== 'rightClick';
+    return CONFIG.activationMode !== 'rightClick' && CONFIG.activationMode !== 'leftClick';
   }
 
   function isRightClickActivationEnabled() {
-    return CONFIG.activationMode !== 'modifier';
+    return CONFIG.activationMode === 'rightClick' || CONFIG.activationMode === 'both';
+  }
+
+  function isLeftClickActivationEnabled() {
+    return CONFIG.activationMode === 'leftClick';
   }
 
   function isActivationKeyPressed(event) {
@@ -239,7 +248,7 @@
 
     const hint = document.createElement('div');
     hint.className = 'image-zoom-overlay-hint';
-    hint.textContent = 'Scroll to zoom · Drag to pan · Esc or right-click to close';
+    hint.textContent = 'Scroll to zoom · Drag to pan · Right-click for menu · Esc to close';
 
     const closeButton = document.createElement('button');
     closeButton.type = 'button';
@@ -263,8 +272,8 @@
     root.addEventListener('pointermove', handleOverlayPointerMove);
     root.addEventListener('pointerup', handleOverlayPointerUp);
     root.addEventListener('pointercancel', handleOverlayPointerUp);
+    root.addEventListener('click', handleOverlayClick);
     root.addEventListener('dblclick', handleOverlayDoubleClick);
-    root.addEventListener('contextmenu', handleOverlayContextMenu);
 
     root.append(image, hint, closeButton);
     document.documentElement.appendChild(root);
@@ -370,13 +379,6 @@
 
   function handleOverlayPointerDown(event) {
     if (event.button !== 0) return;
-
-    // Pressing the backdrop (not the image) closes the view.
-    if (event.target === overlay.root) {
-      closeOverlay();
-      return;
-    }
-
     if (event.target !== overlay.image) return;
     if (!CONFIG.enablePanDrag || overlay.scale <= 1) return;
 
@@ -435,18 +437,23 @@
     overlay.pointerId = null;
   }
 
+  function handleOverlayClick(event) {
+    // Pressing the backdrop (not the image) closes the view. Closing on click
+    // rather than pointerdown also keeps the page's click handler from seeing
+    // the same click after the overlay is gone.
+    if (event.target === overlay.root) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeOverlay();
+    }
+  }
+
   function handleOverlayDoubleClick(event) {
     if (event.target !== overlay.image || !CONFIG.enableDoubleClickReset) return;
 
     event.preventDefault();
     event.stopPropagation();
     resetOverlayZoom();
-  }
-
-  function handleOverlayContextMenu(event) {
-    event.preventDefault();
-    event.stopPropagation();
-    closeOverlay();
   }
 
   // ---------- Page interaction ----------
@@ -488,6 +495,20 @@
     openOverlay(image);
   }
 
+  function handlePageClick(event) {
+    if (overlay.root || !isLeftClickActivationEnabled()) return;
+    if (event.button !== 0) return;
+    // Leave modifier clicks (open in new tab, download, etc.) to the browser.
+    if (event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
+
+    const image = findImageFromEvent(event);
+    if (!image) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    openOverlay(image);
+  }
+
   function handleKeyDown(event) {
     if (!overlay.root) return;
 
@@ -504,6 +525,7 @@
   // cannot consume the event before the extension sees it.
   document.addEventListener('wheel', handlePageWheel, { passive: false, capture: true });
   document.addEventListener('contextmenu', handlePageContextMenu, { capture: true });
+  document.addEventListener('click', handlePageClick, { capture: true });
   document.addEventListener('dblclick', handlePageDoubleClick, { capture: true });
   document.addEventListener('keydown', handleKeyDown, { capture: true });
 
