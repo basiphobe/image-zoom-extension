@@ -133,7 +133,7 @@ image-zoom-extension/
 
 - **Manifest Version:** 3 (latest standard)
 - **Permissions:** Storage (for saving user preferences)
-- **Browser Support:** Firefox 140+, Edge, Chrome, and other Chromium-based browsers
+- **Browser Support:** Firefox 142+, Edge, Chrome, and other Chromium-based browsers
 - **Fullscreen Zoom View:** Renders the image in a fixed overlay attached to the document root, so page containers, `overflow: hidden`, transforms, and scroll locking cannot clip it
 - **Overlay-Aware Image Detection:** Uses `elementsFromPoint` and container inspection, so images remain zoomable when links, scrims, badges, or gradients are painted on top of them (the X/Twitter media layout)
 - **Image Quality Enhancements:**
@@ -211,6 +211,9 @@ Free and open source. Use, modify, and distribute as needed.
 Contributions are welcome! Feel free to submit issues or pull requests.
 
 ## Changelog
+
+### v1.3.1 (2026-12-28)
+- **FIXED:** Set Firefox minimum version to 142, the first version supporting `browser_specific_settings.gecko.data_collection_permissions` on Firefox for Android
 
 ### v1.3.0 (2026-12-28)
 - **FIXED:** Right-click inside the zoom view now opens the browser context menu instead of closing the view and swallowing the menu, so zoomed images can be saved

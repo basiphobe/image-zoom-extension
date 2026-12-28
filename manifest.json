@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Image Zoom",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "Zoom and pan images in a fullscreen view. Hold Ctrl + scroll to open, drag to pan, double-click to reset.",
   "icons": {
     "16": "icons/icon16.png",
@@ -24,7 +24,7 @@
   "browser_specific_settings": {
     "gecko": {
       "id": "image-zoom@basiphobe.github.io",
-      "strict_min_version": "140.0",
+      "strict_min_version": "142.0",
       "data_collection_permissions": {
         "required": ["none"]
       }
